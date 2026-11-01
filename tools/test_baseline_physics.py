@@ -52,17 +52,26 @@ class BaselinePhysicsTests(unittest.TestCase):
 
     # Support functions
 
-    def get(self, name, offset=0):
-        """Read one byte at the symbol address plus offset."""
+    def get(self, name, offset=None):
+        """Read a byte; X quantities default to their integer byte.
+
+        Pass an explicit offset (0=fraction, 1=integer) for fixed-point tests.
+        Existing pixel-geometry tests continue to describe integer coordinates.
+        """
+        if offset is None:
+            offset = 1 if name in ("pos_x", "next_x", "vel_x") else 0
         return self.cpu.memory[self.symbols[name] + offset]
 
-    def put(self, name, value, offset=0):
-        """Write lower byte of value at the symbol address plus offset."""
+    def put(self, name, value, offset=None):
+        """Write a byte, defaulting X quantities to their integer byte."""
+        if offset is None:
+            offset = 1 if name in ("pos_x", "next_x", "vel_x") else 0
         self.cpu.memory[self.symbols[name] + offset] = value & 255
 
-    def position(self, x, y, fraction=0):
-        """Set player position, including the fractional byte of Y."""
+    def position(self, x, y, fraction=0, x_fraction=0):
+        """Set player position, including the fractional bytes of both axes."""
         self.put("pos_x", x)
+        self.put("pos_x", x_fraction, 0)
         self.put("pos_y", fraction)
         self.put("pos_y", y, 1)
 

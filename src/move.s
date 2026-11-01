@@ -26,23 +26,25 @@
 
 ; These variables define movement state, and could be passed as inputs.
 .segment "ZEROPAGE"
-    ; Signed pixels/frame: walking or fixed-speed burst.
-    vel_x: .res 1
+    ; Fields are 8.8 pixels/frame (px/f), fractional byte first
 
-    ; x_pos precompute, to check if a wall has been crossed.
-    next_x: .res 1
-
-    ; 8.8 px resolution
+    ; Player velocity
+    vel_x: .res 2
     vel_y: .res 2
+
+    ; Player displacement (updated after collision test)
+    next_x: .res 2
+    next_y: .res 2
+
+    ; Player acceleration
     ; 0.8 resolution (acc is never >= 1 px/f)
     acc_y: .res 1
 
-    ; Proposed 8.8 Y, like pos_y: fractional byte first, integer byte second.
-    ; Keep pos_y unchanged until collision finishes.
-    next_y: .res 2
-
     ; Set during jump, disables new jumps until landing.
     jump_latch: .res 1
+
+WALK_SPEED = $00C0       ; 0.75 pixels/update in signed 8.8
+;WALK_SPEED = $0100       ; 0.75 pixels/update in signed 8.8
 
 ; Jump parameters (positive is downward)
 VEL_JUMP_LO = 128
@@ -63,11 +65,13 @@ init_move:
     ; Initialize kinematic state
     lda #0
     sta vel_x
+    sta vel_x+1
     sta vel_y
     sta vel_y+1
     sta acc_y
     sta jump_latch
     sta next_x
+    sta next_x+1
     jmp init_dash
 
 
@@ -89,6 +93,8 @@ update_move:
     ; Apply collision-corrected positions
     lda next_x
     sta pos_x
+    lda next_x+1
+    sta pos_x+1
     lda next_y
     sta pos_y
     lda next_y+1
@@ -101,25 +107,39 @@ update_move:
 set_velocity_x:
     ; Currently selects either dash or walk velocity.
     ; Eventually this might be a consolidation of effects.
+    lda #0
+    sta vel_x
     lda dash_velocity
     beq @walk
-    sta vel_x
+    sta vel_x+1
     rts
 @walk:
     lda #0
-    sta vel_x
+    sta vel_x+1
 
 @check_right:
     lda buttons
     and #%00000001  ; A = buttons && 01
     beq @check_left
-    inc vel_x
+    clc
+    lda vel_x
+    adc #<WALK_SPEED
+    sta vel_x
+    lda vel_x+1
+    adc #>WALK_SPEED
+    sta vel_x+1
 
 @check_left:
     lda buttons
     and #%00000010  ; A = buttons && 10
     beq @done
-    dec vel_x
+    sec
+    lda vel_x
+    sbc #<WALK_SPEED
+    sta vel_x
+    lda vel_x+1
+    sbc #>WALK_SPEED
+    sta vel_x+1
 
     ; NOTE: vel_x is zero if both 01 and 10 are pressed
 @done:
@@ -237,17 +257,14 @@ set_velocity_y:
 ;   x(f+1) = x(f) + v(f+1)
 
 update_x:
-    lda pos_x
-    sta next_x
-
-    lda vel_x
-    beq @end_x
-
+    ; Integrate signed 8.8 velocity; carry propagates fractional movement.
     clc
-    lda next_x
+    lda pos_x
     adc vel_x
     sta next_x
-@end_x:
+    lda pos_x+1
+    adc vel_x+1
+    sta next_x+1
     rts
 
 
@@ -332,9 +349,11 @@ apply_move_collision:
     lda hit_x
     beq @check_floor
     lda hit_x_position
-    sta next_x
+    sta next_x+1
     lda #0
+    sta next_x
     sta vel_x
+    sta vel_x+1
     jsr stop_dash
 @check_floor:
     ; Correct integer Y only; preserve the proposed fractional byte in next_y.
@@ -360,7 +379,7 @@ apply_move_collision:
 
 update_camera:
     ; Catch up toward the frame even when the player is stationary.
-    lda pos_x
+    lda pos_x+1
     sec
     sbc camera_x
     cmp #X_FRAME_MAX+1

@@ -1,8 +1,7 @@
 Dash reimplementation
 ====================
 
-Basic timed bursts share the ordinary movement pipeline. Spikes and
-subpixel horizontal movement are not included.
+Basic timed bursts share the ordinary movement pipeline. Spikes are not included.
 
 src/dash.s owns tap direction/timer and burst velocity/timer.
 Previous button state belongs to src/pad.s (buttons_prev). init_move
@@ -40,6 +39,18 @@ a burst it selects vy = 0 and ay = 0. It does not integrate acceleration.
 update_y always computes vy += ay, then next_y = y + vy; update_x computes
 next_x = x + vx. Neither integration routine reads buttons or dash state.
 
+Both axes use 8.8 position, proposed position, and signed velocity: the base
+address contains the fractional byte and +1 contains the integer byte.
+Horizontal integration carries fractional movement into the integer byte.
+Walking selects +/-0.75 pixels/update (WALK_SPEED = $00C0), and dash_velocity remains a
+signed whole-pixel input converted into vel_x's high byte with a zero fraction.
+Horizontal acceleration/friction can be added separately.
+
+Rendering, camera, and platform geometry use integer X. A wall correction
+snaps X to the integer contact position and clears both velocity bytes and the
+proposed X fraction. Other movement preserves the accumulated fraction.
+The existing byte-sized world wrap behavior is retained.
+
 Burst state and contacts
 ------------------------
 
@@ -57,8 +68,9 @@ Input during a burst is discarded rather than queued.
 * Another double-tap can start another burst in the same airtime.
 * Jump input is suppressed during bursts; normal jump rules resume afterward.
 
-Build with make, then run tools/test_dash_input.py and
-tools/test_baseline_physics.py with Python and py65 installed.
+Build with make, then run tools/test_dash_input.py,
+tools/test_horizontal_fixed.py, and tools/test_baseline_physics.py with Python
+and py65 installed.
 
 Remaining review steps, each kept separate:
 

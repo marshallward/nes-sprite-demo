@@ -22,9 +22,8 @@
 .segment "ZEROPAGE"
     frame: .res 1
 
-    ; Ball position (relative to origin?  I hope so)
-    pos_x: .res 1
-    ; 8.8 pixel resolution
+    ; Ball position: 8.8 pixels, fractional byte first on both axes.
+    pos_x: .res 2
     pos_y: .res 2
 
     ; Camera/world x coordinate shown at screen x=0.
@@ -81,9 +80,11 @@ reset:
     sta $0202
 
     ; X position
+    lda #0
+    sta pos_x
     lda #124
     sta $0203
-    sta pos_x
+    sta pos_x+1
 
     ; Trigger DMA (direct memory addressing) to OAM (object attribute memory)
     lda #$00
@@ -151,7 +152,7 @@ main:
     lda pos_y+1
     sta $0200
     sec
-    lda pos_x
+    lda pos_x+1
     sbc camera_x
     sta $0203
 

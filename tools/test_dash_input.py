@@ -92,7 +92,7 @@ class DashInputTests(unittest.TestCase):
         m.platform_records()
         m.position(80, 100)
         speed = m.symbols["DASH_SPEED"]
-        for buttons, x in ((RIGHT, 81), (0, 81), (RIGHT, 81+speed)):
+        for buttons, x in ((RIGHT, 80), (0, 80), (RIGHT, 80+speed)):
             m.frame(buttons)
             self.assertEqual(m.get("pos_x"), x)
 
