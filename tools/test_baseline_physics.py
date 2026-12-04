@@ -7,6 +7,7 @@ Expected failures retain desired behavior for deferred collision-resolution work
 an unexpected success is a test failure so those markers get reviewed after fixes.
 """
 from pathlib import Path
+import os
 import re
 import unittest
 
@@ -14,6 +15,7 @@ from py65.devices.mpu6502 import MPU
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BUILD = Path(os.environ.get("NES_TEST_BUILD", ROOT / "build"))
 JUMP, LEFT, RIGHT = 0x80, 0x02, 0x01
 PLATFORM_FLAT = 0x7F
 PLATFORM_WALL = 0x80
@@ -27,7 +29,7 @@ class BaselinePhysicsTests(unittest.TestCase):
         self.symbols = {}
 
         # Fetch and parse the output symbol table
-        for line in (ROOT / "build/jump.dbg").read_text().splitlines():
+        for line in (BUILD / "jump.dbg").read_text().splitlines():
             if not line.startswith("sym\t"):
                 continue
             name = re.search(r'name="([^"]+)"', line)
@@ -39,7 +41,7 @@ class BaselinePhysicsTests(unittest.TestCase):
         self.cpu = MPU()
 
         # Transfer the ROM into memory
-        rom = (ROOT / "build/jump.nes").read_bytes()
+        rom = (BUILD / "jump.nes").read_bytes()
         self.assertEqual(rom[:4], b"NES\x1a")
         self.assertEqual(rom[4], 1, "Harness expects one 16 KiB PRG bank")
         self.cpu.memory[0xC000:0x10000] = rom[16:16 + 0x4000]
@@ -193,6 +195,7 @@ class BaselinePhysicsTests(unittest.TestCase):
     def test_slope_follow_detaches_when_jumping_downhill(self):
         self.platform_records((PLATFORM_SLOPE_1_1, 32, 63, 191))
         self.position(48, 162)
+        self.put("grounded", 1)
         self.frame(JUMP | LEFT)
         self.assertEqual(self.get("pos_x"), 47)
         self.assertLess(self.get("pos_y", 1), 162)
@@ -282,6 +285,7 @@ class BaselinePhysicsTests(unittest.TestCase):
     def test_steep_slope_jump_detaches_and_lands_again(self):
         self.platform_records((PLATFORM_SLOPE_2_1, 95, 111, 192))
         self.position(100, 164)
+        self.put("grounded", 1)
         self.frame(JUMP | LEFT)
         self.assertEqual(self.get("pos_x"), 99)
         self.assertLess(self.get("pos_y", 1), 164)
@@ -626,6 +630,7 @@ class BaselinePhysicsTests(unittest.TestCase):
 
     def test_player_can_jump_from_lower_floor_onto_ledge(self):
         self.position(146, 184)
+        self.put("grounded", 1)
         for _ in range(20):
             self.frame(JUMP | RIGHT)
         self.assertGreaterEqual(self.get("pos_x") + 2, 160)
@@ -897,6 +902,7 @@ class BaselinePhysicsTests(unittest.TestCase):
     def test_initial_jump_frame_uses_downward_gravity_constant(self):
         self.platforms((0, 255, 192))
         self.position(124, 184)
+        self.put("grounded", 1)
         self.frame(JUMP)
         # -3.5 impulse + 60/256 gravity, not held-ascent gravity (15/256).
         self.assertEqual(self.jump_state(), (180, 188, 252, 188, 1))
@@ -904,7 +910,9 @@ class BaselinePhysicsTests(unittest.TestCase):
     def test_release_and_repress_changes_ascent_gravity(self):
         self.platforms((0, 255, 192))
         self.position(124, 184)
+        self.put("grounded", 1)
         self.frame(JUMP)
+        self.put("dash_used", 1)  # isolate gravity rules after the air charge is spent
         self.frame()
         self.assertEqual(self.get("acc_y"), 60)
         self.assertEqual(self.get("jump_latch"), 1)
@@ -924,6 +932,8 @@ class BaselinePhysicsTests(unittest.TestCase):
                 self.call("init_move")
                 self.platforms((0, 255, 192))
                 self.position(124, 184)
+                self.put("grounded", 1)
+                self.put("buttons", 0)
                 minimum, first_minimum, landed = 184, None, None
                 for frame in range(1, 121):
                     self.frame(JUMP if held or frame == 1 else 0)
@@ -955,6 +965,7 @@ class BaselinePhysicsTests(unittest.TestCase):
                     self.call("init_move")
                     self.platforms((0, 255, 192))
                     self.position(48, 184)
+                    self.put("grounded", 1)
                     launches = 0
                     for frame in range(600):
                         pressed = (frame + phase) % (2*pulse) < pulse
@@ -973,7 +984,9 @@ class BaselinePhysicsTests(unittest.TestCase):
     def test_airborne_release_and_repress_do_not_apply_another_impulse(self):
         self.platforms((0, 255, 192))
         self.position(48, 184)
+        self.put("grounded", 1)
         self.frame(JUMP)
+        self.put("dash_used", 1)  # test jump rearming independently of the air dash
         landed = False
         for frame in range(120):
             pressed = frame % 2 == 1
@@ -991,6 +1004,7 @@ class BaselinePhysicsTests(unittest.TestCase):
     def test_held_jump_does_not_bounce_and_ground_release_rearms(self):
         self.platforms((0, 255, 192))
         self.position(124, 184)
+        self.put("grounded", 1)
         self.frame(JUMP)
         for _ in range(150):
             self.frame(JUMP)
@@ -1002,20 +1016,19 @@ class BaselinePhysicsTests(unittest.TestCase):
         self.frame(JUMP)
         self.assertGreaterEqual(self.get("vel_y", 1), 128)
 
-    def test_current_jump_rule_allows_impulse_during_slow_fall(self):
-        # Characterization, not a desired-behavior assertion: integer vel_y
-        # zero is currently sufficient, even away from any platform.
+    def test_air_a_dashes_instead_of_slow_fall_jump(self):
         self.platforms()
         self.position(124, 160)
         self.velocity(100)
         self.frame(JUMP)
-        self.assertEqual(self.jump_state(), (156, 188, 252, 188, 1))
+        self.assertEqual(self.jump_state(), (160, 0, 0, 0, 1))
+        self.assertEqual(self.get("dash_used"), 1)
 
-    def test_downward_integer_velocity_blocks_impulse_and_sets_latch(self):
+    def test_air_a_cancels_downward_velocity_and_sets_latch(self):
         self.platforms()
         self.velocity(256)
         self.frame(JUMP)
-        self.assertEqual(self.jump_state(), (161, 60, 1, 60, 1))
+        self.assertEqual(self.jump_state(), (160, 0, 0, 0, 1))
 
 
 if __name__ == "__main__":

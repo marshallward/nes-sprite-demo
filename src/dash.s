@@ -1,8 +1,10 @@
 ; Dash input: two distinct presses of the same horizontal direction.
 .importzp buttons, buttons_prev
+.importzp grounded
 .export init_dash, read_dash
 .export update_dash, stop_dash
-.exportzp dash_timer, dash_velocity
+.export update_dash_support
+.exportzp dash_timer, dash_velocity, dash_used
 
 DASH_TAP_WINDOW = 12
 DASH_SPEED = 8
@@ -15,6 +17,8 @@ DASH_FRAMES = 8
         ; remaining updates for the second press
     dash_timer: .res 1       ; burst updates remaining after this update
     dash_velocity: .res 1   ; this update's signed burst speed, or zero
+    dash_used: .res 1       ; one air burst until floor contact
+    facing: .res 1          ; signed direction, retained with neither/both held
 
 .setcpu "6502"
 .segment "CODE"
@@ -25,17 +29,53 @@ init_dash:
     sta dash_velocity
     sta dash_tap_direction
     sta dash_tap_timer
+    sta dash_used
+    lda #1
+    sta facing
     rts
 
 ; Publish this update's burst speed and age the timer here. Keep the speed on
 ; the final update even when the countdown reaches zero.
 update_dash:
+    lda buttons
+    and #3
+    cmp #1
+    beq @face_right
+    cmp #2
+    bne @input
+    lda #$FF
+    bne @face
+@face_right:
+    lda #1
+@face:
+    sta facing
+@input:
     lda dash_timer
     bne @active
     lda #0
     sta dash_velocity
+    lda grounded
+    beq @air
     jsr read_dash
     beq @inactive
+    jmp @direction
+@air:
+    ; Directional taps only count while supported. A must be newly pressed;
+    ; holding the jump button through takeoff cannot trigger a burst.
+    lda #0
+    sta dash_tap_direction
+    sta dash_tap_timer
+    lda dash_used
+    bne @inactive
+    lda buttons_prev
+    eor #$FF
+    and buttons
+    and #$80
+    beq @inactive
+    lda #1
+    sta dash_used
+    lda facing
+@direction:
     bmi @left
     lda #DASH_SPEED
     bne @start
@@ -51,6 +91,29 @@ update_dash:
     sta dash_tap_timer
     dec dash_timer
 @inactive:
+    rts
+
+; A = new floor contact (zero/nonzero), X = previous grounded state.
+; React to support transitions without changing movement's grounded state.
+update_dash_support:
+    cmp #0
+    beq @air
+    lda #0
+    sta dash_used
+    cpx #0
+    bne @done
+    ; Landing ends an air burst; continued support preserves ground bursts.
+    jmp stop_dash
+@air:
+    cpx #0
+    beq @done
+    lda dash_velocity
+    beq @done
+    ; Leaving support during a burst consumes the air allowance, including
+    ; the final burst frame, whose timer has already reached zero.
+    lda #1
+    sta dash_used
+@done:
     rts
 
 stop_dash:

@@ -3,7 +3,11 @@ Dash reimplementation
 
 Basic timed bursts share the ordinary movement pipeline. Spikes are not included.
 
-src/dash.s owns tap direction/timer and burst velocity/timer.
+src/dash.s owns tap direction/timer, burst velocity/timer, facing and dash_used.
+src/move.s owns grounded, the support result from the previous collision update.
+After collision detection, movement passes the new floor contact and previous
+grounded state to update_dash_support in src/dash.s, then updates grounded.
+Dash owns the landing recharge/cancellation and ledge-consumption rules.
 Previous button state belongs to src/pad.s (buttons_prev). init_move
 resets dash state through init_dash.
 
@@ -22,7 +26,14 @@ read_dash:
 
 * A completed pair is consumed. A and B do not affect detection.
 
-There are no ground/air eligibility rules at this stage.
+update_dash calls read_dash only on the ground. In the air, a fresh A press
+starts a burst if dash_used is clear. A remains the jump button on the ground:
+release it after jumping, then press again to dash. Holding A through takeoff
+does not dash. Airborne directional double-taps do not start bursts.
+
+Air dash direction uses the held horizontal direction, or the last facing
+direction when neither/both are held. Facing initially points right. Direction
+locks for the duration of a burst.
 
 Build with make, then run python3 tools/test_dash_input.py (requires py65).
 
@@ -54,7 +65,7 @@ The existing byte-sized world wrap behavior is retained.
 Burst state and contacts
 ------------------------
 
-update_dash consumes read_dash's direction to start an 8-update burst at
+update_dash selects the ground gesture or airborne A press for an 8-update burst at
 8 pixels/update. update_dash owns the countdown and publishes dash_velocity
 as this update's burst speed (zero when inactive). Both velocity routines use
 that speed as the active flag. On the final burst update the timer reaches zero
@@ -63,17 +74,22 @@ The starting update counts toward the duration; gravity resumes next update.
 The jump latch prevents the zero vertical velocity from enabling a midair jump.
 Input during a burst is discarded rather than queued.
 
-* Floor contact cancels a burst, including contact with an existing support.
+* Ground contact preserves ground bursts. Landing ends an air burst and
+  recharges the airborne allowance.
 * Walls stop horizontal movement and cancel the burst.
-* Another double-tap can start another burst in the same airtime.
+* One air burst is allowed until landing, including after walking off a ledge.
+* Leaving a ledge during a ground burst consumes the air allowance, even on
+  the last burst update. Ending a burst or hitting a wall does not recharge it.
 * Jump input is suppressed during bursts; normal jump rules resume afterward.
 
-Build with make, then run tools/test_dash_input.py,
-tools/test_horizontal_fixed.py, and tools/test_baseline_physics.py with Python
-and py65 installed.
+Build with make, then run tools/test_dash_input.py, tools/test_dash_controls.py,
+and tools/test_horizontal_fixed.py with Python and py65 installed.
+The baseline geometry tests assume one-pixel walking. Test them separately:
+
+    make BUILD=build/baseline AS='ca65 -D WALK_SPEED=256'
+    NES_TEST_BUILD=build/baseline python3 tools/test_baseline_physics.py
 
 Remaining review steps, each kept separate:
 
 1. Safe movement substeps and world boundaries at burst speed.
-2. One air dash per airtime, landing recharge, and ledge consumption.
-3. Ground bursts, slope-following, and jumping out of ground bursts.
+2. Slope-following and jumping out of ground bursts.

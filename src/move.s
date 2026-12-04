@@ -1,8 +1,5 @@
 ; Player movement physics
 
-; For now take this address from main, but maybe it should be an input?
-.importzp pos_x
-.importzp pos_y
 .importzp camera_x
 .importzp ntable
 .importzp hit_y
@@ -14,11 +11,14 @@
 .importzp buttons
 
 .import apply_platform_collision
-.import init_dash, update_dash, stop_dash
+.import init_dash, update_dash, stop_dash, update_dash_support
 .importzp dash_velocity
+.exportzp grounded
 
 .export init_move
 .export update_move
+.exportzp pos_x
+.exportzp pos_y
 .exportzp vel_x
 .exportzp vel_y
 .exportzp next_x
@@ -26,6 +26,10 @@
 
 ; These variables define movement state, and could be passed as inputs.
 .segment "ZEROPAGE"
+    ; Player position: 8.8 pixels, fractional byte first on both axes.
+    pos_x: .res 2
+    pos_y: .res 2
+
     ; Fields are 8.8 pixels/frame (px/f), fractional byte first
 
     ; Player velocity
@@ -42,9 +46,11 @@
 
     ; Set during jump, disables new jumps until landing.
     jump_latch: .res 1
+    grounded: .res 1       ; support from the previous collision result
 
-WALK_SPEED = $00C0       ; 0.75 pixels/update in signed 8.8
-;WALK_SPEED = $0100       ; 0.75 pixels/update in signed 8.8
+.ifndef WALK_SPEED
+WALK_SPEED = $0100       ; 1.0 px/f in signed 8.8
+.endif
 
 ; Jump parameters (positive is downward)
 VEL_JUMP_LO = 128
@@ -70,6 +76,7 @@ init_move:
     sta vel_y+1
     sta acc_y
     sta jump_latch
+    sta grounded
     sta next_x
     sta next_x+1
     jmp init_dash
@@ -294,6 +301,7 @@ update_y:
 apply_move_collision:
     ; Gather floor/wall contacts for the proposed movement.
     jsr apply_platform_collision
+    jsr update_support
 
     ; NOTE:
     ; If horizontal velocity is nonzero, then a floor-correcting collision
@@ -366,7 +374,6 @@ apply_move_collision:
     sta vel_y
     sta vel_y+1
     sta acc_y
-    jsr stop_dash
     lda buttons
     and #%10000000
     bne @skip_ground
@@ -374,6 +381,19 @@ apply_move_collision:
     sta jump_latch
 
 @skip_ground:
+    rts
+
+update_support:
+    lda hit_y
+    ldx grounded
+    jsr update_dash_support
+
+    ; Remember this collision result for the next movement update.
+    lda hit_y
+    beq @store
+    lda #1
+@store:
+    sta grounded
     rts
 
 

@@ -22,8 +22,16 @@ Baseline physics tests
 With ``py65`` installed in your Python environment, rebuild the current
 branch and run::
 
-    make -B
-    python3 tools/test_baseline_physics.py
+    make -B BUILD=build/baseline AS='ca65 -D WALK_SPEED=256'
+    NES_TEST_BUILD=build/baseline python3 tools/test_baseline_physics.py
+
+Those geometry fixtures use one-pixel walking. For the current playable speed
+and dash controls, run::
+
+    make
+    python3 tools/test_dash_input.py
+    python3 tools/test_dash_controls.py
+    python3 tools/test_horizontal_fixed.py
 
 The tests execute the assembled movement/collision routines using symbols
 from ``build/jump.dbg``. Rebuilding avoids testing stale artifacts after a

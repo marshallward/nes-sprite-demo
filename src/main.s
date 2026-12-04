@@ -7,10 +7,10 @@
 .import init_platforms
 .import init_bg
 
-; Needed by update_move
-; (Though perhaps it should be an input?)
-.exportzp pos_x
-.exportzp pos_y
+.importzp pos_x
+.importzp pos_y
+
+; Camera state used by movement and rendering.
 .exportzp camera_x
 .exportzp ntable
 
@@ -18,13 +18,8 @@
 .exportzp arg1
 .exportzp arg2
 
-; Sprite positions
 .segment "ZEROPAGE"
     frame: .res 1
-
-    ; Ball position: 8.8 pixels, fractional byte first on both axes.
-    pos_x: .res 2
-    pos_y: .res 2
 
     ; Camera/world x coordinate shown at screen x=0.
     ; The low byte is written to PPUSCROLL during NMI.

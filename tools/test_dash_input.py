@@ -89,8 +89,9 @@ class DashInputTests(unittest.TestCase):
 
     def test_movement_bursts_on_double_tap(self):
         m = self.machine
-        m.platform_records()
-        m.position(80, 100)
+        m.platforms((0, 255, 192))
+        m.position(80, 184)
+        m.frame()
         speed = m.symbols["DASH_SPEED"]
         for buttons, x in ((RIGHT, 80), (0, 80), (RIGHT, 80+speed)):
             m.frame(buttons)
@@ -110,7 +111,7 @@ class DashInputTests(unittest.TestCase):
                 m.velocity(-512)
                 duration = m.symbols["DASH_FRAMES"]
                 for step in range(1, duration+1):
-                    m.frame(direction if step == 1 else LEFT | RIGHT | JUMP)
+                    m.frame(direction | JUMP if step == 1 else LEFT | RIGHT | JUMP)
                     self.assertEqual(m.get("pos_x"), x+sign*m.symbols["DASH_SPEED"]*step)
                     self.assertEqual(m.get("pos_y", 1), y)
                     self.assertEqual(m.get("pos_y"), fraction)

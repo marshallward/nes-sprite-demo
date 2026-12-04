@@ -8,7 +8,7 @@
     ; signature: "NES" + MS-DOS EOF (CTRL+Z)
     .byte "N", "E", "S", $1a
 
-    ; Size of PRG ROM in 16 KB units
+    ; Size of PRG ROM in 16 kiB units
     .byte 1
 
     ; Size of CHR ROM in 8kiB units (0 indicates CHR-RAM)
