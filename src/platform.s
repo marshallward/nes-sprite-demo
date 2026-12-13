@@ -143,21 +143,20 @@ apply_platform_collision:
     ; Y tracks position in platform list
     ldy #0
     ldx platform_count
-@platform_loop:
-    ; Exit after completing platform iteration
-    cpx #0
     beq @end_platform_loop
 
+@platform_loop:
     jsr check_platform
 
-    ; Set up the next loop iteration.
-    ; NOTE: 4x iny would be smaller, but platform structure could change.
+    ; Increase Y to the next platform address.
+    ; NOTE: The following is 5 bytes / 8 cycles regardless of stride.
+    ; A 4-byte record could use 4x INY (4 byte/8cycle).
     tya
     clc
     adc #PLATFORM_STRIDE
     tay
     dex
-    jmp @platform_loop
+    bne @platform_loop  ; Repeat if Z is unset
 
 @end_platform_loop:
     rts
