@@ -41,11 +41,11 @@ hit_x_position:
     .res 1
 
 old_contact_y:
-    ; Sloped platform position at pos_x
+    ; Flat/Sloped platform position at pos_x
     .res 1
 
 contact_y:
-    ; Sloped platform position at next_x
+    ; Flat/Sloped platform position at next_x
     .res 1
 
 surface_offset:
@@ -222,6 +222,24 @@ check_surface:
     ; - If Q is "below" AB, then a collision occurs
     ;   (Assuming the segment test has passed)
 
+    lda platform_data, y
+    cmp #PLATFORM_FLAT
+    bne @slope
+
+@flat:
+    ; Both endpoints have the same foot-adjusted contact height.
+    lda platform_data+3, y
+    sec
+    sbc #PLAYER_FOOT_BOTTOM_Y
+    sta old_contact_y
+    sta contact_y
+
+    lda pos_y+1
+    cmp old_contact_y
+    bcs @no_contact
+    jmp @test_crossing
+
+@slope:
     ; TODO: These assume rightward slopes!  Leftward would use FOOT_L.
 
     ; Compute the contact point at pos_x
@@ -247,14 +265,15 @@ check_surface:
     sbc #PLAYER_FOOT_BOTTOM_Y   ; Foot-adjusted bottom
     sta contact_y
 
-    ; If y(n+1) < y(n) then we have crossed the platform and need "contact"
+@test_crossing:
+    ; We started above the surface. Did we reach or pass it at Q?
     lda next_y+1
     cmp contact_y
     bcs @floor_contact
 
     ; This block gives a more robust definition of contact:
     ; - Velocity is not upward
-    ; - previous position (pos_y) was not on platform (old_contact_y)
+    ; - previous position (pos_y) was on the platform (old_contact_y - 1)
     ;   (where "contact" is one pixel above the platform)
     ;
     ; This test prevents the jitter caused by a slope falling faster than
@@ -306,23 +325,15 @@ check_surface:
 surface_y_at_x:
     ; Inputs
     ;   A = position x (typically "foot" shifted)
-    ;   Y = Platform offset (indexed)
+    ;   Y = offset of a slope record (flats handled in check_surface)
     ; Return:
     ;   The sloped value of y for a given x
     ; Notes:
     ;   X and Y are preserved.  Scratch is shared, not per-platform
     ; state.
-    sta surface_offset
-    lda platform_data, y
-    cmp #PLATFORM_FLAT
-    bne @slope
-    lda platform_data+3, y
-    rts
-@slope:
-    ; Clamp surface_offset to x0 <= x <= x1 for the purpose of slope testing.
+    ; Clamp the input X to x0 <= x <= x1 for the purpose of slope testing.
     ; This handles cases where a foot displacement or pos_x are outside range.
     ; TODO: IMO this feels like some redundancy in work!  Revisit.
-    lda surface_offset
     cmp platform_data+1, y  ; C = A >= x0
     bcs :+
     lda platform_data+1, y  ; if x < x0, clamp to x0

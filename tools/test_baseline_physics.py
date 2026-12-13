@@ -130,9 +130,16 @@ class BaselinePhysicsTests(unittest.TestCase):
 
     # Unit tests
 
-    def test_flat_and_slope_share_surface_height_helper(self):
+    def test_flat_landing_height_is_constant_across_span(self):
+        self.platform_records((PLATFORM_FLAT, 32, 63, 191))
+        # Include positions where only one foot touches an endpoint.
+        for x in (27, 32, 48, 61):
+            with self.subTest(x=x):
+                self.assertEqual(self.collision(x, 183, 186), 1)
+                self.assertEqual(self.get("hit_y_position"), 183)
+
+    def test_slope_height_helper_clamps_to_span(self):
         for kind, samples in (
-            (PLATFORM_FLAT, ((20, 191), (32, 191), (48, 191), (90, 191))),
             (PLATFORM_SLOPE_1_1, ((20, 191), (32, 191), (40, 183),
                                   (53, 170), (63, 160), (90, 160))),
             (PLATFORM_SLOPE_2_1, ((20, 191), (32, 191), (40, 175),
