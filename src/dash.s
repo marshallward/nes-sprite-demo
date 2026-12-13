@@ -86,9 +86,6 @@ update_dash:
     lda #DASH_FRAMES
     sta dash_timer
 @active:
-    lda #0
-    sta dash_tap_direction
-    sta dash_tap_timer
     dec dash_timer
 @inactive:
     rts
