@@ -54,13 +54,16 @@ surface_offset:
 
 .segment "RODATA"
 
-; Platform types
-; TODO: Create a mask-friendly format
+; Bit 7 selects the collision resolution axis; bits 0..6 select the subtype.
+; Clear: resolve Y over an X interval. Set: resolve X over a Y interval.
+PLATFORM_AXIS_X = $80
+
+PLATFORM_SLOPE_1_1 = $00
+PLATFORM_SLOPE_2_1 = $01
 PLATFORM_FLAT = $7F
-PLATFORM_WALL = $80
-PLATFORM_WALL_RIGHT = $81
-PLATFORM_SLOPE_1_1 = 0
-PLATFORM_SLOPE_2_1 = 1
+
+PLATFORM_WALL = PLATFORM_AXIS_X | $00
+PLATFORM_WALL_RIGHT = PLATFORM_AXIS_X | $01
 
 platform_data:
     ; Platform format: type, start, end, position
@@ -145,32 +148,9 @@ apply_platform_collision:
     cpx #0
     beq @end_platform_loop
 
-    ; TODO: This checks against various wall types.  In the future:
-    ;   - Reduce these checks to a simple masked test
-    ;   - Consolidate walls and platforms -> no check at all!
-
-    ; Check if wall
-    ;   (Use bne to avoid a redundant jump)
-    lda platform_data, y
-    cmp #PLATFORM_WALL
-    beq @wall
-    cmp #PLATFORM_WALL_RIGHT
-    bne :+
-@wall:
-    jsr check_wall
-    jmp @end_platform_check
-:
-    cmp #PLATFORM_FLAT
-    beq @surface
-    cmp #PLATFORM_SLOPE_1_1
-    beq @surface
-    cmp #PLATFORM_SLOPE_2_1
-    bne @end_platform_check
-@surface:
-    jsr check_surface
+    jsr check_platform
 
     ; Set up the next loop iteration.
-@end_platform_check:
     ; NOTE: 4x iny would be smaller, but platform structure could change.
     tya
     clc
@@ -181,6 +161,12 @@ apply_platform_collision:
 
 @end_platform_loop:
     rts
+
+
+check_platform:
+    lda platform_data, y    ; N = bit 7 of the type byte
+    bpl check_surface
+    jmp check_wall
 
 
 check_surface:
