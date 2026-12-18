@@ -70,12 +70,23 @@ class BaselinePhysicsTests(unittest.TestCase):
             offset = 1 if name in ("pos_x", "next_x", "vel_x") else 0
         self.cpu.memory[self.symbols[name] + offset] = value & 255
 
-    def position(self, x, y, fraction=0, x_fraction=0):
-        """Set player position, including the fractional bytes of both axes."""
-        self.put("pos_x", x)
+    def position(self, x, y, fraction=0, x_fraction=0, camera=None):
+        """Place the player at world X, optionally choosing the camera."""
+        if camera is None:
+            camera = 0 if x <= 248 else min(x - 128, 256)
+        self.assertTrue(0 <= x - camera <= 248)
+        self.put("camera_x", camera)
+        self.put("camera_x", camera >> 8, 1)
+        self.put("pos_x", x - camera)
         self.put("pos_x", x_fraction, 0)
         self.put("pos_y", fraction)
         self.put("pos_y", y, 1)
+
+    def world_x(self):
+        return self.camera() + self.get("pos_x")
+
+    def camera(self):
+        return self.get("camera_x") | self.get("camera_x", 1) << 8
 
     def velocity(self, fixed):
         """Set vertical velocity from a signed 8.8 fixed-point integer."""
@@ -110,11 +121,15 @@ class BaselinePhysicsTests(unittest.TestCase):
         address = self.symbols["platform_data"]
         data = [value for record in records for value in record]
         self.cpu.memory[address:address + len(data)] = data
-        self.put("platform_count", len(records))
+        # Reuse the fixture in every bin: a full-width test floor must
+        # continue supporting the player across repeated airborne dashes.
+        for index in range(3):
+            self.put("bin_offset", 0, index)
+            self.put("platform_count", len(records), index)
 
-    def collision(self, x, old_y, next_y):
-        self.position(x, old_y)
-        self.put("next_x", x)
+    def collision(self, x, old_y, next_y, camera=None):
+        self.position(x, old_y, camera=camera)
+        self.put("next_x", self.get("pos_x"))
         self.put("next_y", next_y, 1)
         self.call("apply_platform_collision")
         return self.get("hit_y")
@@ -498,8 +513,8 @@ class BaselinePhysicsTests(unittest.TestCase):
         self.position(210, 160)
         for _ in range(40):
             self.frame(LEFT)
-        self.assertEqual(self.get("pos_x"), 191)
-        self.assertEqual(self.get("pos_x") + 1, 192)  # opaque edge after wall X=191
+        self.assertEqual(self.world_x(), 191)
+        self.assertEqual(self.world_x() + 1, 192)  # opaque edge after wall X=191
         self.assertEqual(self.get("hit_x"), 1)
 
     def test_default_ledge_top_lands_above_drawn_surface(self):
@@ -520,7 +535,7 @@ class BaselinePhysicsTests(unittest.TestCase):
                     self.position(180, 152, fraction=fraction)
                     for _ in range(30):
                         self.frame(direction)
-                    self.assertEqual(self.get("pos_x"), expected_x)
+                    self.assertEqual(self.world_x(), expected_x)
                     self.assertEqual(self.get("hit_x"), 0)
                     self.assertGreater(self.get("pos_y", 1), 152)
 
@@ -535,7 +550,7 @@ class BaselinePhysicsTests(unittest.TestCase):
                 self.platform_records(*records)
                 self.position(184, 152, fraction=240)
                 self.frame(RIGHT)
-                self.assertEqual(self.get("pos_x"), 185)
+                self.assertEqual(self.world_x(), 185)
                 self.assertEqual(self.get("pos_y", 1), 152)
                 self.assertEqual(self.get("pos_y"), 44)
                 self.assertEqual(self.get("hit_x"), 0)
@@ -610,14 +625,14 @@ class BaselinePhysicsTests(unittest.TestCase):
                         self.position(180, 152, fraction=fraction)
                         for _ in range(40):
                             self.frame(outward)
-                            if self.get("pos_x") == edge:
+                            if self.world_x() == edge:
                                 break
-                        self.assertEqual(self.get("pos_x"), edge)
+                        self.assertEqual(self.world_x(), edge)
                         for _ in range(delay):
                             self.frame()
                         for _ in range(40):
                             self.frame(inward)
-                            x, y = self.get("pos_x"), self.get("pos_y", 1)
+                            x, y = self.world_x(), self.get("pos_y", 1)
                             # Opaque bounding box must not be inside the ledge.
                             inside = (160 <= x+1 and x+6 <= 191 and
                                       160 <= y+2 and y+7 <= 191)
@@ -640,8 +655,8 @@ class BaselinePhysicsTests(unittest.TestCase):
         self.put("grounded", 1)
         for _ in range(20):
             self.frame(JUMP | RIGHT)
-        self.assertGreaterEqual(self.get("pos_x") + 2, 160)
-        self.assertLessEqual(self.get("pos_x") + 5, 191)
+        self.assertGreaterEqual(self.world_x() + 2, 160)
+        self.assertLessEqual(self.world_x() + 5, 191)
         for _ in range(60):
             self.frame()
         self.assertEqual(self.get("pos_y", 1), 152)
@@ -669,7 +684,9 @@ class BaselinePhysicsTests(unittest.TestCase):
         for row in range(30):
             for col in range(32):
                 tile = 0
-                if row in (14, 18) and col in (16, 17):
+                if row == 18 and col >= 30:
+                    tile = 5
+                elif row in (14, 18) and col in (16, 17):
                     tile = 5
                 elif 20 <= row <= 23:
                     diagonal_col = 27 - row
@@ -759,8 +776,8 @@ class BaselinePhysicsTests(unittest.TestCase):
 
     def test_collision_uses_world_x_not_camera_x(self):
         self.platforms((120, 135, 144))
-        self.put("camera_x", 100)
-        self.assertEqual(self.collision(124, 136, 137), 1)
+        self.assertEqual(self.collision(124, 136, 137, camera=100), 1)
+        self.assertEqual(self.get("pos_x"), 24)
 
     def test_empty_list_clears_hit(self):
         self.platforms()
@@ -865,38 +882,131 @@ class BaselinePhysicsTests(unittest.TestCase):
                 self.assertEqual(self.get("vel_y"), 60)
                 self.assertEqual(self.get("vel_y", 1), 0)
 
-    def test_camera_follows_committed_x_with_existing_wrap_rules(self):
-        for x, camera, buttons, expected_x, expected_camera, expected_nt in (
-            (160, 0, RIGHT, 161, 1, 0),
-            (96, 0, LEFT, 95, 255, 1),
-            (159, 0, RIGHT, 160, 0, 0),
-            (95, 0, 0, 95, 255, 1),
-            (161, 0, 0, 161, 1, 0),
-            (124, 0, 0, 124, 0, 0),
-            (159, 255, RIGHT, 160, 0, 1),
+    def test_camera_follows_committed_world_x_within_map(self):
+        for x, camera, buttons, expected_x, expected_camera in (
+            (160, 0, RIGHT, 161, 1),
+            (96, 0, LEFT, 95, 0),
+            (159, 0, RIGHT, 160, 0),
+            (95, 0, 0, 95, 0),
+            (161, 0, 0, 161, 1),
+            (124, 0, 0, 124, 0),
+            (415, 255, RIGHT, 416, 256),
+            (352, 256, LEFT, 351, 255),
+            (504, 256, RIGHT, 504, 256),
+            (0, 0, LEFT, 0, 0),
         ):
             with self.subTest(x=x, camera=camera, buttons=buttons):
                 self.call("init_move")
                 self.put("buttons", 0)
-                self.position(x, 160)
-                self.put("camera_x", camera)
-                self.put("ntable", 0)
+                self.position(x, 160, camera=camera)
                 self.frame(buttons)
-                self.assertEqual(self.get("pos_x"), expected_x)
-                self.assertEqual(self.get("camera_x"), expected_camera)
-                self.assertEqual(self.get("ntable"), expected_nt)
+                self.assertEqual(self.world_x(), expected_x)
+                self.assertEqual(self.camera(), expected_camera)
 
     def test_camera_catches_up_to_stationary_player_then_stops(self):
-        for x, expected_camera, expected_nt in ((200, 40, 0), (92, 252, 1)):
+        for x, expected_camera in ((200, 40), (92, 0)):
             with self.subTest(x=x):
                 self.position(x, 160)
-                self.put("camera_x", 0)
-                self.put("ntable", 0)
                 for _ in range(50):
                     self.frame()
-                    self.assertEqual(self.get("pos_x"), x)
-                self.assertEqual(self.get("camera_x"), expected_camera)
-                self.assertEqual(self.get("ntable"), expected_nt)
+                    self.assertEqual(self.world_x(), x)
+                self.assertEqual(self.camera(), expected_camera)
+
+    def test_fractional_motion_carries_across_world_page_in_both_directions(self):
+        for x, fraction, speed, expected in ((255, 240, 32, 256), (256, 16, -32, 255)):
+            self.position(x, 184, x_fraction=fraction)
+            self.put("vel_x", speed, 0)
+            self.put("vel_x", speed >> 8, 1)
+            self.call("update_x")
+            self.assertEqual(self.camera() + self.get("next_x"), expected)
+            self.assertEqual(self.get("next_x", 0), (fraction + speed) & 255)
+
+    def test_walk_across_both_bin_cuts_and_back(self):
+        self.position(200, 184, x_fraction=173)
+        # Turn at 503: a fractional position past 504 hits the world boundary.
+        for direction, positions in ((RIGHT, range(201, 504)), (LEFT, range(502, 199, -1))):
+            for x in positions:
+                self.frame(direction)
+                self.assertEqual(self.world_x(), x)
+                self.assertEqual(self.get("pos_x", 0), 173)
+                self.assertEqual(self.get("pos_y", 1), 184)
+                self.assertEqual(self.get("grounded"), 1)
+                self.assertTrue(0 <= x - self.camera() <= 248)
+
+    def test_world_edges_stop_dash_and_clear_fraction(self):
+        for start, direction, edge in ((500, RIGHT, 504), (4, LEFT, 0)):
+            self.call("init_move")
+            self.position(start, 184, x_fraction=173)
+            for buttons in (0, direction, 0, direction):
+                self.frame(buttons)
+            self.assertEqual(self.world_x(), edge)
+            self.assertEqual(self.get("pos_x", 0), 0)
+            self.assertEqual(self.get("dash_timer"), 0)
+            self.assertEqual(self.get("dash_velocity"), 0)
+
+    def test_dash_can_push_camera_past_either_screen_edge(self):
+        for screen, dx, expected_screen in ((0, -8, 0), (3, -8, 0),
+                                            (245, 8, 248), (248, 8, 248)):
+            with self.subTest(screen=screen):
+                self.call("init_move")
+                self.position(128 + screen, 184, camera=128, x_fraction=77)
+                self.put("dash_timer", 2)
+                self.put("dash_velocity", dx)
+                self.frame()
+                self.assertEqual(self.world_x(), 128 + screen + dx)
+                self.assertEqual(self.get("pos_x"), expected_screen)
+                self.assertEqual(self.get("pos_x", 0), 77)
+                self.assertEqual(self.get("grounded"), 1)
+
+    def test_wall_stops_screen_wrap_before_camera_scroll(self):
+        # Screen 248 + 8 wraps to 0. A wall at world X=260 allows only
+        # one pixel of travel, so the camera must not follow the full dash.
+        address = self.symbols["middle_data"] + 4
+        self.cpu.memory[address:address+4] = [PLATFORM_WALL, 96, 200, 132]
+        self.position(252, 120, camera=4)
+        self.put("dash_timer", 2)
+        self.put("dash_velocity", 8)
+        self.frame()
+        self.assertEqual(self.world_x(), 253)
+        self.assertEqual(self.camera(), 5)
+        self.assertEqual(self.get("pos_x"), 248)
+        self.assertEqual(self.get("dash_timer"), 0)
+
+    def test_seam_platform_matches_both_nametables(self):
+        for x in range(232, 280):
+            base = self.symbols["bg1" if x >= 256 else "bg0"]
+            tile = self.cpu.memory[base + 18*32 + (x % 256)//8]
+            self.assertEqual(tile, 5 if 240 <= x <= 271 else 0)
+            self.assertEqual(self.collision(x, 135, 138), int(235 <= x <= 269))
+
+    def test_ground_dash_across_seam_in_both_directions(self):
+        for start, direction, dx in ((244, RIGHT, 8), (263, LEFT, -8)):
+            self.call("init_move")
+            self.position(start, 136, x_fraction=77, camera=120)
+            for buttons in (0, direction, 0):
+                self.frame(buttons)
+            x = self.world_x()
+            for _ in range(2):
+                self.frame(direction)
+                x += dx
+                self.assertEqual(self.world_x(), x)
+                self.assertEqual(self.get("pos_x", 0), 77)
+                self.assertEqual(self.get("pos_y", 1), 136)
+                self.assertEqual(self.get("grounded"), 1)
+
+    def test_seam_wall_correction_can_change_proposed_page(self):
+        # Replace the floating platform with a wall at world X=260.
+        address = self.symbols["middle_data"] + 4
+        self.cpu.memory[address:address+4] = [PLATFORM_WALL, 96, 200, 132]
+        for x, speed, corrected in ((252, 8, 253), (262, -8, 260)):
+            self.position(x, 120, x_fraction=30)
+            self.put("vel_x", speed)
+            self.call("update_x")
+            self.call("update_y")
+            self.call("apply_move_collision")
+            self.assertEqual(self.get("hit_x"), 1)
+            self.assertEqual(self.camera() + self.get("next_x"), corrected)
+            self.assertEqual(self.get("next_x", 0), 0)
 
     def test_walking_off_edge_begins_falling(self):
         self.platforms((120, 135, 144))

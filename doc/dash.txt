@@ -41,7 +41,8 @@ Shared movement pipeline
 ------------------------
 
 update_move calls update_dash, set_velocity_x, set_velocity_y,
-update_x, update_y, collision resolution, commit, and camera update.
+update_x, bound_world_x, update_y, collision resolution, camera update
+and commit.
 There is no separate dash movement path.
 
 set_velocity_x selects stored burst speed or ordinary walking input.

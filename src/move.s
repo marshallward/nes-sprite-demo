@@ -1,7 +1,6 @@
 ; Player movement physics
 
 .importzp camera_x
-.importzp ntable
 .importzp hit_y
 .importzp hit_y_position
 .importzp hit_x
@@ -17,6 +16,7 @@
 
 .export init_move
 .export update_move
+.export get_next_world_x
 .exportzp pos_x
 .exportzp pos_y
 .exportzp vel_x
@@ -26,7 +26,7 @@
 
 ; These variables define movement state, and could be passed as inputs.
 .segment "ZEROPAGE"
-    ; Player position: 8.8 pixels, fractional byte first on both axes.
+    ; Both axes are screen-relative 8.8 (fraction, pixel).
     pos_x: .res 2
     pos_y: .res 2
 
@@ -36,7 +36,7 @@
     vel_x: .res 2
     vel_y: .res 2
 
-    ; Player displacement (updated after collision test)
+    ; Proposed position, corrected by collision before commit.
     next_x: .res 2
     next_y: .res 2
 
@@ -49,7 +49,7 @@
     grounded: .res 1       ; support from the previous collision result
 
 .ifndef WALK_SPEED
-WALK_SPEED = $0100       ; 1.0 px/f in signed 8.8
+WALK_SPEED = $0200       ; 1.0 px/f in signed 8.8
 .endif
 
 ; Jump parameters (positive is downward)
@@ -63,6 +63,10 @@ G_DOWN = 60
 ; Scrolling frame parameters
 X_FRAME_MIN = 96
 X_FRAME_MAX = 160
+WORLD_WIDTH = 512
+MAX_PLAYER_X = WORLD_WIDTH - 8
+MAX_CAMERA_X = WORLD_WIDTH - 256
+MAX_SCREEN_X = 256 - 8
 
 .setcpu "6502"
 .segment "CODE"
@@ -92,12 +96,14 @@ update_move:
 
     ; Integrate motion
     jsr update_x
+    jsr bound_world_x
     jsr update_y
 
     ; Apply contact forces
     jsr apply_move_collision
 
-    ; Apply collision-corrected positions
+    ; Scroll only after collision. Both endpoints still use the old camera.
+    jsr update_camera
     lda next_x
     sta pos_x
     lda next_x+1
@@ -107,8 +113,7 @@ update_move:
     lda next_y+1
     sta pos_y+1
 
-    ; Adjust camera based on updated positions
-    jmp update_camera
+    rts
 
 
 set_velocity_x:
@@ -275,6 +280,68 @@ update_x:
     rts
 
 
+; Get x(world) = x(n+1) + x(camera) + 256*k where k indicates screen wrap.
+;   k=+1: Rightward wrap, k=-1: Leftward wrap.
+; Positions are unsigned; displacement is signed (-128..127 pixels).
+; Return: X(upper).A(lower)
+get_next_world_x:
+    ldx camera_x+1          ; Camera page
+    sec
+    lda next_x+1
+    sbc pos_x+1             ; A = x(n+1) - x(n)
+    bmi @left               ; N=1: leftward
+    bcs @add_camera         ; No borrow: next >= old, no wrap
+    inx                     ; e.g. 248 -> 0 means +8
+    ; Fall through: INX preserves C=0, so the BCC below skips DEX.
+@left:
+    bcc @add_camera         ; Borrow: next < old, normal leftward step
+    dex                     ; e.g. 3 -> 251 means -8
+@add_camera:
+    clc
+    lda next_x+1
+    adc camera_x
+    bcc :+
+    inx                     ; Carry from adding the camera's low byte
+:
+    rts
+
+
+bound_world_x:
+    ; With steps of at most 8px, only 0 and 248..255 need a world check.
+    lda next_x+1
+    beq @check
+    cmp #MAX_SCREEN_X
+    bcc @done
+@check:
+    jsr get_next_world_x
+    cpx #0
+    bmi @left
+    cpx #>MAX_PLAYER_X
+    bcc @done
+    bne @right
+    cmp #<MAX_PLAYER_X
+    bcc @done
+    bne @right
+    lda next_x
+    beq @done
+@right:
+    lda #<MAX_PLAYER_X
+    bne @clamp
+@left:
+    lda #0
+@clamp:
+    sec
+    sbc camera_x
+    sta next_x+1
+    lda #0
+    sta next_x
+    sta vel_x
+    sta vel_x+1
+    jmp stop_dash
+@done:
+    rts
+
+
 update_y:
     clc
     ; Subpixel
@@ -398,10 +465,12 @@ update_support:
 
 
 update_camera:
-    ; Catch up toward the frame even when the player is stationary.
-    lda pos_x+1
-    sec
-    sbc camera_x
+    ; Move the camera and screen X in opposite directions. Usually only
+    ; one pixel is needed; a burst can push past either screen edge.
+    lda next_x+1
+    beq @edge
+    cmp #MAX_SCREEN_X
+    bcs @edge
     cmp #X_FRAME_MAX+1
     bcs @scroll_right
 
@@ -411,25 +480,49 @@ update_camera:
     rts
 
 @scroll_right:
-    clc
-    lda camera_x
-    adc #1
-    sta camera_x
-    bcc @end_x
-    lda ntable
-    eor #1
-    sta ntable
+    lda camera_x+1
+    cmp #>MAX_CAMERA_X
+    bcs @end_x
+    dec next_x+1
+    inc camera_x
+    bne @end_x
+    inc camera_x+1
     rts
 
 @scroll_left:
-    sec
     lda camera_x
-    sbc #1
-    sta camera_x
-    bcs @end_x
-    lda ntable
-    eor #1
-    sta ntable
-
+    bne :+
+    lda camera_x+1
+    beq @end_x
+    dec camera_x+1
+:
+    dec camera_x
+    inc next_x+1
 @end_x:
+    rts
+
+@edge:
+    ; With steps of at most 8px, 248..255 or 0 can represent either
+    ; edge. The old screen position tells us which side we're on.
+    bit pos_x+1
+    bmi @pin_right
+    cmp #0
+    beq @scroll_left        ; exactly zero, no underflow
+    jsr get_next_world_x
+    ldy #0
+    beq @pin
+@pin_right:
+    cmp #MAX_SCREEN_X
+    beq @scroll_right       ; exactly 248, still on screen
+    jsr get_next_world_x
+    sec
+    sbc #MAX_SCREEN_X
+    bcs :+
+    dex
+:
+    ldy #MAX_SCREEN_X
+@pin:
+    sta camera_x
+    stx camera_x+1
+    sty next_x+1
     rts

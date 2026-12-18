@@ -1,6 +1,6 @@
 ; Platform data
 ;
-; One list and traversal for flat/sloped floors and vertical walls.
+; Each bin has one list of flat/sloped floors and vertical walls.
 
 ; Subroutines
 .export init_platforms
@@ -12,7 +12,9 @@
 .exportzp hit_x
 .exportzp hit_x_position
 
-; Platfomr collision input
+; Platform collision input
+.import get_next_world_x
+.importzp camera_x
 .importzp pos_x
 .importzp next_x
 .importzp pos_y
@@ -22,9 +24,9 @@
 
 .segment "ZEROPAGE"
 
-platform_count:
-    ; Number of platforms
-    .res 1
+screen_to_bin: .res 1
+local_x: .res 1
+local_next_x: .res 1
 
 hit_y:
     ; 1 if y-motion triggers a collision
@@ -37,7 +39,7 @@ hit_x:
     ; 1 if x-motion triggers a collision
     .res 1
 hit_x_position:
-    ; Collision-adjusted x position
+    ; Bin-local during traversal; screen pixel on return.
     .res 1
 
 old_contact_y:
@@ -64,6 +66,14 @@ PLATFORM_FLAT = $7F
 
 PLATFORM_WALL = PLATFORM_AXIS_X | $00
 PLATFORM_WALL_RIGHT = PLATFORM_AXIS_X | $01
+
+; Select one bin by proposed player X. Each bin covers more than its
+; selection range: include terrain reachable by the body and an 8px dash
+; across either edge. Shared terrain appears in both lists.
+MIDDLE_START = 208
+EAST_START = 336
+MIDDLE_ORIGIN = 128
+EAST_ORIGIN = 256
 
 platform_data:
     ; Platform format: type, start, end, position
@@ -101,10 +111,36 @@ platform_9:
 platform_10:
     .byte PLATFORM_WALL_RIGHT, 161, 200, 111
 
+middle_data:
+    ; This platform crosses the nametable seam at world X=256.
+    .byte PLATFORM_FLAT, 0, 255, 192
+    .byte PLATFORM_FLAT, 240-MIDDLE_ORIGIN, 271-MIDDLE_ORIGIN, 144
+    .byte PLATFORM_FLAT, 288-MIDDLE_ORIGIN, 311-MIDDLE_ORIGIN, 160
+    .byte PLATFORM_FLAT, 288-MIDDLE_ORIGIN, 319-MIDDLE_ORIGIN, 112
+    ; The upper step straddles the bin cut at X=336.
+    .byte PLATFORM_FLAT, 328-MIDDLE_ORIGIN, 359-MIDDLE_ORIGIN, 80
+
+east_data:
+    .byte PLATFORM_FLAT, 0, 255, 192
+    ; Upper arch
+    .byte PLATFORM_FLAT, 328-EAST_ORIGIN, 359-EAST_ORIGIN, 80
+    .byte PLATFORM_FLAT, 384-EAST_ORIGIN, 415-EAST_ORIGIN, 48
+    .byte PLATFORM_FLAT, 440-EAST_ORIGIN, 471-EAST_ORIGIN, 72
+    .byte PLATFORM_FLAT, 480-EAST_ORIGIN, 503-EAST_ORIGIN, 112
+    ; Lower stepping stones
+    .byte PLATFORM_FLAT, 352-EAST_ORIGIN, 391-EAST_ORIGIN, 136
+    .byte PLATFORM_FLAT, 400-EAST_ORIGIN, 423-EAST_ORIGIN, 168
+    .byte PLATFORM_FLAT, 448-EAST_ORIGIN, 479-EAST_ORIGIN, 144
 platform_data_end:
 
 PLATFORM_STRIDE = platform_2 - platform_1
-NUM_PLATFORMS = (platform_data_end - platform_data) / PLATFORM_STRIDE
+.assert platform_data_end-platform_data <= 256, error, "Platform offsets must fit in Y"
+bin_origin_lo: .byte 0, <MIDDLE_ORIGIN, <EAST_ORIGIN
+bin_offset: .byte 0, middle_data-platform_data, east_data-platform_data
+platform_count:
+    .byte (middle_data-platform_data) / PLATFORM_STRIDE
+    .byte (east_data-middle_data) / PLATFORM_STRIDE
+    .byte (platform_data_end-east_data) / PLATFORM_STRIDE
 
 ; Pixel-collision: Which pixel (0..7) should we test on the left and right?
 ; TODO: Define this in the sprite!
@@ -126,8 +162,6 @@ PLAYER_BODY_BOTTOM_Y = 8
 .segment "CODE"
 
 init_platforms:
-    lda #NUM_PLATFORMS
-    sta platform_count
     lda #0
     sta hit_y
     sta hit_x
@@ -139,10 +173,35 @@ apply_platform_collision:
     sta hit_y
     sta hit_x
 
-    ; X tracks number of platforms
-    ; Y tracks position in platform list
-    ldy #0
-    ldx platform_count
+    ; The demo's two cut points fall on opposite sides of the page seam.
+    jsr get_next_world_x
+    cpx #0
+    bne @second_page
+    cmp #<MIDDLE_START
+    bcc @selected
+    inx
+    bne @selected
+@second_page:
+    cmp #<EAST_START
+    bcc @selected
+    inx
+@selected:
+    ; local = screen + (camera - bin origin). Both endpoints fit in
+    ; this bin, so the low byte suffices even for a negative offset.
+    sec
+    lda camera_x
+    sbc bin_origin_lo,x
+    sta screen_to_bin
+    clc
+    adc pos_x+1
+    sta local_x
+    clc
+    lda screen_to_bin
+    adc next_x+1
+    sta local_next_x
+    ldy bin_offset,x
+    lda platform_count,x
+    tax
     beq @end_platform_loop
 
 @platform_loop:
@@ -159,6 +218,13 @@ apply_platform_collision:
     bne @platform_loop  ; Repeat if Z is unset
 
 @end_platform_loop:
+    lda hit_x
+    beq @done
+    sec
+    lda hit_x_position
+    sbc screen_to_bin
+    sta hit_x_position
+@done:
     rts
 
 
@@ -190,14 +256,14 @@ check_surface:
 
     ; Pass through if x < x0
     clc
-    lda next_x+1
+    lda local_next_x
     adc #PLAYER_FOOT_R_X    ; A = x(n+1) + x_foot_r
     cmp platform_data+1, y  ; C = A >= x0
     bcc @no_contact
 
     ; Pass through if x > x1
     clc
-    lda next_x+1
+    lda local_next_x
     adc #PLAYER_FOOT_L_X    ; A = x(n+1) + x_foot_l
     cmp platform_data+2, y  ; C = A >= x1
     beq :+                  ; If Z, skip check
@@ -244,7 +310,7 @@ check_surface:
 
     ; Compute the contact point at pos_x
     clc
-    lda pos_x+1
+    lda local_x
     adc #PLAYER_FOOT_R_X    ; A = x(n) + x_foot_r
     jsr surface_y_at_x      ; A = sloped y at x
     sec
@@ -258,7 +324,7 @@ check_surface:
 
     ; Compute the contact point at next_x
     clc
-    lda next_x+1
+    lda local_next_x
     adc #PLAYER_FOOT_R_X    ; A = x(n+1) + x_foot_r
     jsr surface_y_at_x      ; A = sloped y at x
     sec
@@ -409,16 +475,14 @@ check_wall:
     lda vel_x+1
     bmi @left
 
-    ; Rightward crossing; ignore world-byte wrap until paging is implemented.
-
     ; If x(n+1) < x(n) (moving leftward) then skip rightward test
-    lda next_x+1
-    cmp pos_x+1
+    lda local_next_x
+    cmp local_x
     bcc @no_right_hit
 
     ; Old right edge must be left of or exactly at the wall.
     clc
-    lda pos_x+1
+    lda local_x
     adc #PLAYER_BODY_R_X
     bcs @no_right_hit
     cmp platform_data+3, y
@@ -428,7 +492,7 @@ check_wall:
 
     ; Check if x(n+1) is to the right of the wall
     clc
-    lda next_x+1
+    lda local_next_x
     adc #PLAYER_BODY_R_X
     bcs @no_right_hit
     cmp platform_data+3, y
@@ -450,16 +514,14 @@ check_wall:
     rts
 
 @left:
-    ; Leftward crossing; ignore world-byte wrap until paging is implemented.
-
     ; If x(n+1) >= x(n), skip the leftward test.
-    lda next_x+1
-    cmp pos_x+1
+    lda local_next_x
+    cmp local_x
     bcs @no_left_hit
 
     ; Old left edge must be right of or exactly at the wall.
     clc
-    lda pos_x+1
+    lda local_x
     adc #PLAYER_BODY_L_X
     bcs @no_left_hit
     cmp platform_data+3, y
@@ -467,7 +529,7 @@ check_wall:
 
     ; Check if the left body edge at x(n+1) reaches or passes left of the wall.
     clc
-    lda next_x+1
+    lda local_next_x
     adc #PLAYER_BODY_L_X
     bcs @no_left_hit
     cmp platform_data+3, y

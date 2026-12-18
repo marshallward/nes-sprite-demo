@@ -12,7 +12,6 @@
 
 ; Camera state used by movement and rendering.
 .exportzp camera_x
-.exportzp ntable
 
 .exportzp arg0
 .exportzp arg1
@@ -23,11 +22,7 @@
 
     ; Camera/world x coordinate shown at screen x=0.
     ; The low byte is written to PPUSCROLL during NMI.
-    camera_x: .res 1
-
-    ; Current nametable (0 or 1)
-    ; NOTE: This almost acts as an upper byte of position.  Look into it...
-    ntable: .res 1
+    camera_x: .res 2
 
     ; Function arguments
     arg0: .res 1
@@ -90,6 +85,10 @@ reset:
 
     ;; System setup
 
+    lda #0
+    sta camera_x
+    sta camera_x+1
+
     ; Re-enable NMI, use nametable 0
     lda #%10000000
     sta PPUCTRL
@@ -105,9 +104,6 @@ reset:
     sta PPUSCROLL   ; xscroll = 0
     sta PPUSCROLL   ; yscroll = 0
 
-    ; Set current nametable to NT0
-    sta ntable  ; ntable = 0
-
     ; enable background and sprites
     SET_PPUMASK #%00011000
 
@@ -122,10 +118,6 @@ reset:
 
     ; Initialize active platform data
     jsr init_platforms
-
-    ; Initialize camera position
-    lda #0
-    sta camera_x
 
 main:
     ; Wait for vblank NMI to complete (defined below)
@@ -146,9 +138,7 @@ main:
     ; Transfer positions to OAM buffer
     lda pos_y+1
     sta $0200
-    sec
     lda pos_x+1
-    sbc camera_x
     sta $0203
 
     ; Reset game loop
@@ -174,9 +164,10 @@ nmi:
     lda #1
     sta frame
 
-    ; Update nametable
-    lda #%10000000
-    ora ntable
+    ; The two horizontal nametables alternate with world page parity.
+    lda camera_x+1
+    and #1
+    ora #%10000000
     sta PPUCTRL
 
     rti

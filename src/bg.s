@@ -48,9 +48,10 @@ bg0:
         .byte 0
     .endrepeat
     .byte 5, 5
-    .repeat 14*1
+    .repeat 12
         .byte 0
     .endrepeat
+    .byte 5, 5          ; Left half of the seam platform (X=240..255)
 
     ; One sky row below the lower floating platform (row 19).
     .repeat 32
@@ -127,26 +128,63 @@ bg0_end:
 .assert bg0_end - bg0 = 32*30, error, "Background must contain 30 rows of 32 tiles"
 
 
-; Make a second, simple table
-bg1:
-    .repeat 32*24
+; Emit one sky row with a floating platform, in tile columns.
+.macro platform_row column, width
+    .repeat column
         .byte 0
     .endrepeat
-
-    ;.repeat 32
-    ;    .byte 5
-    ;.endrepeat
-    .repeat 15*1
+    .repeat width
         .byte 5
     .endrepeat
-    .byte 1, 1
-    .repeat 15*1
+    .repeat 32-column-width
+        .byte 0
+    .endrepeat
+.endmacro
+
+bg1:
+    ; Upper arch and lower stepping stones. X=256 is column zero.
+    .repeat 24, row
+        .if row = 6
+            platform_row 16, 4
+        .elseif row = 9
+            platform_row 23, 4
+        .elseif row = 10
+            platform_row 9, 4
+        .elseif row = 14
+            .byte 0,0,0,0, 5,5,5,5
+            .repeat 20
+                .byte 0
+            .endrepeat
+            .byte 5,5,5,0
+        .elseif row = 17
+            platform_row 12, 5
+        .elseif row = 18
+            ; Right half of the seam platform, then the east landing.
+            .byte 5,5
+            .repeat 22
+                .byte 0
+            .endrepeat
+            .byte 5,5,5,5, 0,0,0,0
+        .elseif row = 20
+            platform_row 4, 3
+        .elseif row = 21
+            platform_row 18, 3
+        .else
+            .repeat 32
+                .byte 0
+            .endrepeat
+        .endif
+    .endrepeat
+
+    .repeat 32
         .byte 5
     .endrepeat
 
     .repeat 32*5
         .byte 2
     .endrepeat
+bg1_end:
+.assert bg1_end - bg1 = 32*30, error, "Background must contain 30 rows of 32 tiles"
 
 
 .setcpu "6502"

@@ -93,9 +93,10 @@ class DashInputTests(unittest.TestCase):
         m.position(80, 184)
         m.frame()
         speed = m.symbols["DASH_SPEED"]
-        for buttons, x in ((RIGHT, 80), (0, 80), (RIGHT, 80+speed)):
+        walked = 80 + (m.symbols["WALK_SPEED"] >> 8)
+        for buttons, x in ((RIGHT, walked), (0, walked), (RIGHT, walked+speed)):
             m.frame(buttons)
-            self.assertEqual(m.get("pos_x"), x)
+            self.assertEqual(m.world_x(), x)
 
     def test_burst_duration_direction_and_gravity_resume(self):
         m = self.machine
@@ -107,12 +108,12 @@ class DashInputTests(unittest.TestCase):
                 m.position(100, 100)
                 m.frame(direction)
                 m.frame()
-                x, y, fraction = m.get("pos_x"), m.get("pos_y", 1), m.get("pos_y")
+                x, y, fraction = m.world_x(), m.get("pos_y", 1), m.get("pos_y")
                 m.velocity(-512)
                 duration = m.symbols["DASH_FRAMES"]
                 for step in range(1, duration+1):
                     m.frame(direction | JUMP if step == 1 else LEFT | RIGHT | JUMP)
-                    self.assertEqual(m.get("pos_x"), x+sign*m.symbols["DASH_SPEED"]*step)
+                    self.assertEqual(m.world_x(), x+sign*m.symbols["DASH_SPEED"]*step)
                     self.assertEqual(m.get("pos_y", 1), y)
                     self.assertEqual(m.get("pos_y"), fraction)
                     self.assertEqual(m.get("dash_timer"), duration-step)
