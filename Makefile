@@ -32,16 +32,30 @@ $(NES): $(PRG) $(CHR)
 $(PRG): $(OBJECTS) | $(BUILD) $(CONFIG)
 	$(LD) --dbgfile $(BUILD)/jump.dbg -C $(CONFIG) -o $@ $^
 
-# Preserve the original six tiles, append diagonal ramp tiles, then zero-pad.
-$(CHR): assets/ball.bin tools/gen_chr.py | $(BUILD)
+# Preserve the original six tiles, append ramps and player, then zero-pad.
+PLAYER_ART = tools/player.py assets/player.txt assets/run.txt assets/jump.txt assets/dash.txt assets/streak.txt
+$(CHR): assets/ball.bin tools/gen_chr.py $(PLAYER_ART) | $(BUILD)
 	python3 tools/gen_chr.py assets/ball.bin $@
 
+$(BUILD)/player_frame.inc: $(PLAYER_ART) | $(BUILD)
+	python3 tools/player.py > $@.tmp
+	mv $@.tmp $@
+
+.PHONY: preview
+preview: | $(BUILD)
+	python3 tools/player.py $(BUILD)/player.png
+	python3 tools/player.py $(BUILD)/idle.gif
+	python3 tools/player.py --run $(BUILD)/run.gif
+	python3 tools/player.py --jump $(BUILD)/jump.png
+	python3 tools/player.py --dash $(BUILD)/dash.png
+	python3 tools/player.py --dash-motion $(BUILD)/dash.gif
+
 # Compile the main program
-$(BUILD)/main.o: $(INC)/ppu.inc $(INC)/apu.inc $(INC)/boot.inc
+$(BUILD)/main.o: $(INC)/ppu.inc $(INC)/apu.inc $(INC)/boot.inc $(BUILD)/player_frame.inc
 $(BUILD)/bg.o: $(INC)/ppu.inc
 
 $(BUILD)/%.o: $(SRC)/%.s | $(BUILD)
-	$(AS) -g -t none -I inc -o $@ $<
+	$(AS) -g -t none -I inc -I $(BUILD) -o $@ $<
 
 $(BUILD):
 	mkdir -p $(BUILD)

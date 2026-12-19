@@ -16,6 +16,49 @@ To build the ROM:
 
 The default path of the ROM is ``build/jump.nes``.
 
+Player artwork
+--------------
+
+Edit ``assets/player.txt`` as a 16 by 24 grid, facing right. Each character
+is one pixel. A dot is transparent and ``#`` is shadow. The top 16 rows
+use ``g`` for cloak green on both halves, with ``+`` for highlights on the
+left and ``s`` for skin on the right. The bottom eight rows use ``b`` for
+leather, with ``g`` for the trailing cloak on the left and ``t`` for tan
+on the right. The compiler checks each 8 by 8 tile against
+its three visible colours. Change NES colour codes in ``tools/player.py``.
+
+Run ``make`` to build the ROM. With Pillow installed, ``make preview``
+decodes the same tiles over a strip of ground into ``build/player.png``
+and previews the breathing loop in ``build/idle.gif``.
+Preview colours are approximate. The six sprites share an origin between
+the boots, just below the last row. ``draw_player`` derives this point
+from the existing collision coordinates.
+
+In ``tools/player.py``, ``poses()`` derives the breathing motion from
+the resting pose by lowering the upper body as a unit and shifting the
+cape hem between breaths. Set ``IDLE_SPEED`` in ``tools/player.py`` and run
+``make all preview`` to update the ROM and GIF. At 60 Hz, ``1.0`` gives
+a three-second loop and ``1.5`` gives two seconds. ``IDLE_BASE`` pairs
+pose numbers with unscaled durations in video frames.
+The compiler stores each distinct tile once in CHR ROM and
+generates the frame and timing tables in ``build/player_frame.inc``.
+
+``assets/run.txt`` contains one block per leading foot. Read each block
+left to right: contact, passing, flight. ``RUN_TICKS`` gives the duration
+of each pose in video frames. ``make preview`` also writes ``build/run.gif``
+with the ground scrolling at the default two pixels per frame.
+
+``assets/jump.txt`` holds rise, apex and fall from left to right.
+``update_animation`` uses signed vertical speed to select the pose while
+airborne. The apex covers -1 to just under +1 pixel per frame.
+``make preview`` writes the three poses to ``build/jump.png``.
+
+``assets/dash.txt`` holds launch, glide and recovery. Both ground and
+air bursts use the remaining dash timer (2/4/2 ticks). Two sprites
+alternate the 16×8 ``assets/streak.txt`` frames behind the cape.
+``make preview`` writes ``build/dash.png`` and ``build/dash.gif``;
+the GIF slows the burst to one sixth speed for inspection.
+
 Two-screen world
 ----------------
 

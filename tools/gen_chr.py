@@ -2,6 +2,7 @@
 """Preserve the original six tiles, append uphill-right artwork, pad to 8 KiB."""
 from pathlib import Path
 import sys
+import player
 
 
 def ramp_tile(rise=1, base=7):
@@ -26,4 +27,8 @@ if __name__ == "__main__":
         raise SystemExit("Expected six original tiles; the ramp must be tile 6")
     # Tile 6: 1:1. Tiles 7/8: upper/lower halves of a 2:1 diagonal.
     data = original + ramp_tile() + ramp_tile(2, 14) + ramp_tile(2, 6)
+    if len(data) != player.FIRST_TILE * 16:
+        raise ValueError("Player tile numbers no longer match the CHR layout")
+    graphics, _ = player.compile_frames()
+    data += graphics
     Path(sys.argv[2]).write_bytes(data + bytes(8192 - len(data)))
